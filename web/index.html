@@ -130,6 +130,7 @@
     <div class="status" id="status">loading…</div>
     <span id="people" title="Click to change your name"></span>
     <button id="download" class="ghost" data-icon="download" title="Download this notebook as a .gonb file to share">Download</button>
+    <button id="exportGo" class="ghost" data-icon="fileCode" title="Convert the whole notebook into one runnable Go file (script.go)">Export .go</button>
     <button id="open" class="ghost" data-icon="upload" title="Open a .gonb notebook file (or a .go file). You can also drag a file onto the page">Open</button>
     <input type="file" id="fileIn" accept=".gonb,.json,.go" hidden>
     <button id="addLib" class="ghost" data-icon="package" title="Install and view Go libraries">Libraries</button>
@@ -202,6 +203,7 @@ const ICONS = {
   check:    ['', '<path d="m5 12.5 4.5 4.5L19 7.5"/>'],
   search:   ['', '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'],
   copy:     ['', '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'],
+  fileCode: ['', '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 12.5-2 2 2 2"/><path d="m14 12.5 2 2-2 2"/>'],
   loader:   ['', '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>'],
 };
 const icon = (name, cls = '') => {
@@ -631,6 +633,14 @@ $('#download').onclick = async () => {
   const a = document.createElement('a');
   a.href = '/api/download';
   a.download = '';
+  document.body.append(a); a.click(); a.remove();
+};
+
+$('#exportGo').onclick = async () => {
+  await flushAll(); // include what was just typed
+  const a = document.createElement('a');
+  a.href = '/api/script';
+  a.download = 'script.go';
   document.body.append(a); a.click(); a.remove();
 };
 

@@ -16,6 +16,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"regexp"
 	"sort"
@@ -168,10 +169,14 @@ func splitCell(code string) cellParts {
 	return p
 }
 
-// buildGroup turns cells that share one file (joined cells, or a single cell)
-// into Go source. runs maps cell index -> name of its hidden statement function.
-func buildGroup(cells []Cell, group []int, runs map[int]string) string {
-	var imports []string
+// groupParts turns cells that share one file (joined cells, or a single cell)
+// into imports and Go code. runs maps cell index -> name of the function that
+// holds the cell's plain statements.
+//
+// For the notebook, each cell is marked with a //line directive so errors
+// point at the cell. For an exported script, cells get a readable comment
+// and their functions are named cell1, cell2, ...
+func groupParts(cells []Cell, group []int, runs map[int]string, script bool) (imports []string, body string) {
 	seen := map[string]bool{}
 	addImport := func(spec string) {
 		if !seen[spec] {
@@ -180,7 +185,7 @@ func buildGroup(cells []Cell, group []int, runs map[int]string) string {
 		}
 	}
 
-	var body strings.Builder
+	var b strings.Builder
 	var allStripped strings.Builder
 	needsPrint := false
 	for _, idx := range group {
@@ -190,16 +195,24 @@ func buildGroup(cells []Cell, group []int, runs map[int]string) string {
 		}
 		p := splitCell(code)
 		allStripped.WriteString(p.stripped + "\n")
-		// //line keeps error/panic line numbers equal to the cell's own lines
-		fmt.Fprintf(&body, "\n//line cell_%d.go:1\n%s\n", idx+1, p.decls)
+		mark := fmt.Sprintf("//line cell_%d.go:1", idx+1) // error/panic lines = the cell's own lines
+		fn := fmt.Sprintf("__run_%d", idx+1)
+		if script {
+			mark = fmt.Sprintf("// ---------- Cell %d ----------", idx+1)
+			fn = fmt.Sprintf("cell%d", idx+1)
+		}
+		fmt.Fprintf(&b, "\n%s\n%s\n", mark, p.decls)
 		if p.hasStmts {
-			fn := fmt.Sprintf("__run_%d", idx+1)
 			runs[idx] = fn
-			fmt.Fprintf(&body, "\nfunc %s() {\n//line cell_%d.go:1\n%s\n", fn, idx+1, p.stmts)
-			for _, v := range p.usedVars {
-				fmt.Fprintf(&body, "\t_ = %s\n", v)
+			if script {
+				fmt.Fprintf(&b, "\nfunc %s() {\n%s\n", fn, p.stmts)
+			} else {
+				fmt.Fprintf(&b, "\nfunc %s() {\n%s\n%s\n", fn, mark, p.stmts)
 			}
-			body.WriteString("}\n")
+			for _, v := range p.usedVars {
+				fmt.Fprintf(&b, "\t_ = %s\n", v)
+			}
+			b.WriteString("}\n")
 			needsPrint = needsPrint || p.needsPrint
 		}
 	}
@@ -226,10 +239,100 @@ func buildGroup(cells []Cell, group []int, runs map[int]string) string {
 	if needsPrint {
 		addImport(`__fmt "fmt"`)
 	}
+	return imports, b.String()
+}
 
-	src := "package main\n"
-	if len(imports) > 0 {
-		src += "import (\n\t" + strings.Join(imports, "\n\t") + "\n)\n"
+func importBlock(imports []string) string {
+	if len(imports) == 0 {
+		return ""
 	}
-	return src + body.String()
+	return "import (\n\t" + strings.Join(imports, "\n\t") + "\n)\n"
+}
+
+// buildGroup is one notebook source file for the cells in group.
+func buildGroup(cells []Cell, group []int, runs map[int]string) string {
+	imports, body := groupParts(cells, group, runs, false)
+	return "package main\n" + importBlock(imports) + body
+}
+
+// buildScript turns the whole notebook into one runnable Go program whose
+// main() runs the cells in order, like "Run all".
+func buildScript(cells []Cell) []byte {
+	// The same file grouping the notebook uses (joined cells share a file).
+	var groups [][]int
+	for i, c := range cells {
+		if i > 0 && c.Join && len(groups) > 0 {
+			groups[len(groups)-1] = append(groups[len(groups)-1], i)
+		} else {
+			groups = append(groups, []int{i})
+		}
+	}
+
+	var imports []string
+	seen := map[string]bool{}
+	var body strings.Builder
+	runs := map[int]string{}
+	for _, g := range groups {
+		imps, b := groupParts(cells, g, runs, true)
+		for _, im := range imps {
+			if !seen[im] {
+				seen[im] = true
+				imports = append(imports, im)
+			}
+		}
+		body.WriteString(b)
+	}
+	code := body.String()
+	// One file: if fmt is imported anyway, print with it instead of the alias.
+	if seen[`"fmt"`] && seen[`__fmt "fmt"`] {
+		code = strings.ReplaceAll(code, "__fmt.Println(", "fmt.Println(")
+		var kept []string
+		for _, im := range imports {
+			if im != `__fmt "fmt"` {
+				kept = append(kept, im)
+			}
+		}
+		imports = kept
+	}
+
+	// Shared values for types with methods (the notebook's AppInstance etc).
+	var instances strings.Builder
+	made := map[string]bool{}
+	var mainBody strings.Builder
+	for i, c := range cells {
+		if fn := runs[i]; fn != "" {
+			fmt.Fprintf(&mainBody, "\t%s()\n", fn)
+			continue
+		}
+		// A cell with only functions: Run calls them all, so main does too.
+		for _, f := range funcDecl.FindAllStringSubmatch(c.Code, -1) {
+			switch {
+			case f[1] != "":
+				if !made[f[1]] {
+					made[f[1]] = true
+					fmt.Fprintf(&instances, "var %sInstance = new(%s)\n", f[1], f[1])
+				}
+				fmt.Fprintf(&mainBody, "\t%sInstance.%s()\n", f[1], f[2])
+			case f[2] != "main" && f[2] != "init":
+				fmt.Fprintf(&mainBody, "\t%s()\n", f[2])
+			}
+		}
+	}
+	// Methods called from plain code also need their instance.
+	for _, c := range cells {
+		for _, f := range funcDecl.FindAllStringSubmatch(c.Code, -1) {
+			if f[1] != "" && !made[f[1]] && strings.Contains(code, f[1]+"Instance") {
+				made[f[1]] = true
+				fmt.Fprintf(&instances, "var %sInstance = new(%s)\n", f[1], f[1])
+			}
+		}
+	}
+
+	src := "// Exported from Go Notebook. Run with: go run script.go\npackage main\n\n" +
+		importBlock(imports) + "\n" + instances.String() + code +
+		"\n// main runs the cells in order, like \"Run all\" in the notebook.\nfunc main() {\n" + mainBody.String() + "}\n"
+	if formatted, err := format.Source([]byte(src)); err == nil {
+		return formatted
+	}
+	return []byte(src) // a cell has a syntax error: export it as is
 }

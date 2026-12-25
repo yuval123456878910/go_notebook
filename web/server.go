@@ -507,6 +507,7 @@ func main() {
 	mux.HandleFunc("/api/events", nb.handleEvents)
 	mux.HandleFunc("/api/op", nb.handleOp)
 	mux.HandleFunc("/api/download", nb.handleDownload)
+	mux.HandleFunc("/api/script", nb.handleScript)
 	mux.HandleFunc("/api/import", nb.handleImport)
 	mux.HandleFunc("/api/libs", nb.handleLibs)
 	mux.HandleFunc("/api/libs/remove", nb.handleLibRemove)

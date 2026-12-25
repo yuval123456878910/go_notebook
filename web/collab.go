@@ -297,3 +297,13 @@ func plural(n int, word string) string {
 	}
 	return fmt.Sprint(n) + " " + word + "s"
 }
+
+// handleScript downloads the notebook as one runnable Go file.
+func (nb *Notebook) handleScript(w http.ResponseWriter, r *http.Request) {
+	nb.mu.Lock()
+	cells := append([]Cell(nil), nb.cells...)
+	nb.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="script.go"`)
+	w.Write(buildScript(cells))
+}
