@@ -17,6 +17,16 @@ Then open http://localhost:8080.
 - Every function `func name() { }` gets a button that calls it. A cell that holds only functions calls them all when you press Run.
 - Methods like `func (a *App) Try() { }` are called on a shared `AppInstance`.
 - **⛓ join** puts a cell in the same file as the cell above, so it shares that cell's imports.
+- If another cell has a compile error, it is skipped (with a note), so the cell you run still works.
+
+## Libraries
+
+Click **📦 Add library** and enter a package such as `gonum.org/v1/gonum/mat`, or click **📦 Install** on a "missing package" error. This runs `go get` in the project folder.
+
+## Sharing
+
+- **⬇ Download** saves the notebook (cells and outputs) as a `.gonb` file. **⬆ Open** loads one, or a `.go` file as one cell. You can also drag a file onto the page.
+- **Working together:** start with `go run ./web -addr 0.0.0.0:8080`. The server prints a link with a password (`?token=...`) for people on your network. Everyone sees edits, runs and outputs live.
 
 ## How it works
 

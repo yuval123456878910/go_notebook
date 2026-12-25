@@ -15,7 +15,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { position: sticky; top: 0; z-index: 2; background: rgba(246,246,244,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
-  .bar { max-width: 920px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 8px; }
+  .bar { max-width: 1100px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   h1 { font-size: 16px; margin: 0; font-weight: 650; }
   h1 span { color: var(--accent); }
   .status { margin-right: auto; margin-left: 12px; font-size: 12px; color: var(--muted); }
@@ -67,6 +67,10 @@
   .cell.has-next.cell:focus-within .box, .cell.joined:focus-within .box { position: relative; z-index: 1; }
   button.join.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
   .file-tag { font: 11px var(--mono); color: var(--muted); }
+  #people { font-size: 12px; color: var(--muted); cursor: pointer; margin-right: 6px; white-space: pre; }
+  #people:hover { color: var(--ink); }
+  .editing { font-size: 12px; color: #b35900; }
+  .out .install { display: inline-block; margin: 8px 6px 0 0; font-family: system-ui, sans-serif; color: var(--ink); }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
 </style>
 </head>
@@ -75,6 +79,11 @@
   <div class="bar">
     <h1><span>Go</span> Notebook</h1>
     <div class="status" id="status">loading…</div>
+    <span id="people" title="Click to change your name"></span>
+    <button id="download" title="Download this notebook as a .gonb file to share">⬇ Download</button>
+    <button id="open" title="Open a .gonb notebook file (or a .go file). You can also drag a file onto the page">⬆ Open</button>
+    <input type="file" id="fileIn" accept=".gonb,.json,.go" hidden>
+    <button id="addLib" title="Download a Go library (go get) so cells can import it">📦 Add library</button>
     <button id="runAll" class="primary">▶ Run all</button>
     <button id="restart" title="Stop the program and reset all variables">↻ Restart</button>
   </div>
@@ -93,16 +102,30 @@
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
-const cellsEl = $('#cells'), statusEl = $('#status');
-let cells = [], funcs = {}, counter = 0, busy = false, saveTimer;
+const cellsEl = $('#cells'), statusEl = $('#status'), peopleEl = $('#people');
+let cells = [], funcs = {}, outputs = {}, busy = false, lastVersion = -1, focusId = null, es = null;
+const pending = new Map();  // cell id -> timer: edits typed here, not sent yet
+const protect = new Map();  // cell id -> ignore server code older than this version
+const seqs = new Map();
+const ME = Math.random().toString(36).slice(2, 10); // this browser tab
+let myName = localStorage.getItem('nbName');
+if (!myName) { myName = 'Guest ' + Math.floor(100 + Math.random() * 900); localStorage.setItem('nbName', myName); }
 
 const uid = () => 'c' + Math.random().toString(36).slice(2, 9);
-const payload = () => cells.map(({ id, code, join }) => ({ id, code, join: !!join }));
+const find = id => cells.find(c => c.id === id);
 
 function setStatus(text, bad = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle('bad', bad);
 }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+const op = body => api('/api/op', { ...body, by: ME, name: myName })
+  .catch(() => { setStatus('not saved (server offline)', true); return null; });
 
 // ---- Go syntax highlighting ----
 const KW = new Set('break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(' '));
@@ -131,6 +154,7 @@ function highlight(code) {
 
 function autosize(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
 
+// ---- cells ----
 function makeCell(c) {
   const el = document.createElement('div');
   el.className = 'cell';
@@ -142,6 +166,7 @@ function makeCell(c) {
         <button class="run primary" title="Run (Shift+Enter)">▶ Run</button>
         <span class="fns"></span>
         <span class="spacer"></span>
+        <span class="editing"></span>
         <span class="file-tag"></span>
         <button class="icon join" title="Join: put this block in the same file as the cell above (shares imports)">⛓ join</button>
         <button class="icon up" title="Move up">↑</button>
@@ -150,10 +175,15 @@ function makeCell(c) {
       </div>
       <pre class="out" hidden></pre>
     </div>`;
-  const ta = $('textarea', el), hl = $('.hl', el);
-  ta.value = c.code;
-  hl.innerHTML = highlight(c.code);
-  ta.addEventListener('input', () => { c.code = ta.value; hl.innerHTML = highlight(ta.value); autosize(ta); scheduleSave(); });
+  c.el = el;
+  const ta = $('textarea', el);
+  setCode(c, c.code);
+  ta.addEventListener('input', () => {
+    c.code = ta.value;
+    $('.hl', el).innerHTML = highlight(ta.value);
+    autosize(ta);
+    queueSave(c);
+  });
   ta.addEventListener('keydown', e => {
     if (e.key === 'Tab' && !e.shiftKey) {
       e.preventDefault();
@@ -174,25 +204,77 @@ function makeCell(c) {
   });
   $('.run', el).onclick = () => run(c);
   $('.del', el).onclick = () => {
-    if (c.code.trim() && !confirm('Delete this cell?')) return;
-    cells = cells.filter(x => x !== c); render(); scheduleSave();
+    if (c.code.trim() && !confirm('Delete this cell for everyone?')) return;
+    op({ op: 'del', id: c.id });
   };
-  $('.join', el).onclick = () => { c.join = !c.join; render(); scheduleSave(); };
-  $('.up', el).onclick = () => move(c, -1);
-  $('.down', el).onclick = () => move(c, 1);
-  c.el = el;
+  $('.join', el).onclick = () => op({ op: 'set', id: c.id, join: !c.join });
+  $('.up', el).onclick = () => op({ op: 'move', id: c.id, dir: -1 });
+  $('.down', el).onclick = () => op({ op: 'move', id: c.id, dir: 1 });
+  if (outputs[c.id]) showOut(c, outputs[c.id]);
   return el;
 }
 
-function move(c, d) {
-  const i = cells.indexOf(c), j = i + d;
-  if (j < 0 || j >= cells.length) return;
-  [cells[i], cells[j]] = [cells[j], cells[i]];
-  render(); scheduleSave();
+// setCode puts code from the server into a cell, keeping the cursor in place.
+function setCode(c, code) {
+  c.code = code;
+  const ta = $('textarea', c.el);
+  if (ta.value !== code) {
+    const focused = document.activeElement === ta;
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    ta.value = code;
+    if (focused) ta.setSelectionRange(Math.min(s, code.length), Math.min(e, code.length));
+  }
+  $('.hl', c.el).innerHTML = highlight(code);
+  autosize(ta);
+}
+
+// Typing is saved per cell, half a second after you stop.
+function queueSave(c) {
+  clearTimeout(pending.get(c.id));
+  pending.set(c.id, setTimeout(() => flush(c), 400));
+}
+async function flush(c) {
+  if (!pending.has(c.id)) return;
+  clearTimeout(pending.get(c.id));
+  pending.delete(c.id);
+  const seq = (seqs.get(c.id) || 0) + 1;
+  seqs.set(c.id, seq);
+  protect.set(c.id, Infinity);
+  const res = await op({ op: 'set', id: c.id, code: c.code });
+  if (seqs.get(c.id) === seq) protect.set(c.id, res ? res.version : 0);
+}
+const flushAll = () => Promise.all(cells.filter(c => pending.has(c.id)).map(flush));
+
+// applyState shows the notebook the server sent.
+function applyState(s) {
+  if (s.version < lastVersion) return;
+  lastVersion = s.version;
+  funcs = s.funcs || {};
+  const old = new Map(cells.map(c => [c.id, c]));
+  cells = s.cells.map(sc => {
+    const c = old.get(sc.id);
+    if (!c) return { id: sc.id, code: sc.code, join: sc.join };
+    c.join = sc.join;
+    const mine = pending.has(c.id) || s.version < (protect.get(c.id) || 0);
+    if (!mine && sc.code !== c.code) setCode(c, sc.code);
+    return c;
+  });
+  render();
+  if (focusId && find(focusId)) {
+    const ta = $('textarea', find(focusId).el);
+    ta.focus(); ta.select();
+    focusId = null;
+  }
 }
 
 function render() {
-  cellsEl.replaceChildren(...cells.map(c => c.el || makeCell(c)));
+  const want = cells.map(c => c.el || makeCell(c));
+  const have = [...cellsEl.children];
+  if (want.length !== have.length || want.some((el, i) => el !== have[i])) {
+    const a = document.activeElement, s = a && a.selectionStart, e = a && a.selectionEnd;
+    cellsEl.replaceChildren(...want);
+    if (a && a.tagName === 'TEXTAREA' && document.contains(a)) { a.focus(); a.setSelectionRange(s, e); }
+  }
   let file = 0;
   cells.forEach((c, i) => {
     const joined = i > 0 && !!c.join;
@@ -213,11 +295,15 @@ function render() {
 function renderFns() {
   for (const c of cells) {
     const box = $('.fns', c.el);
-    box.replaceChildren(...(funcs[c.id] || []).map(name => {
+    const names = funcs[c.id] || [];
+    if (box.dataset.names === names.join(',')) continue;
+    box.dataset.names = names.join(',');
+    box.replaceChildren(...names.map(name => {
       const b = document.createElement('button');
       b.className = 'chip';
       b.textContent = name + '()';
       b.title = 'Call ' + name + '()';
+      b.disabled = busy;
       b.onclick = () => run(c, name);
       return b;
     }));
@@ -229,16 +315,33 @@ function setBusy(on) {
   document.querySelectorAll('button').forEach(b => b.disabled = on);
 }
 
-function showOutput(c, text, notes, isErr) {
-  const out = $('.out', c.el);
+// showOut draws a cell's output (the same for everyone).
+function showOut(c, o) {
+  const out = $('.out', c.el), gutter = $('.gutter', c.el);
+  gutter.textContent = o.count ? `[${o.count}]` : '[ ]';
+  gutter.classList.remove('running');
+  gutter.title = o.by ? `run by ${o.by}` : '';
   out.replaceChildren();
-  out.classList.toggle('err', !!isErr);
-  if (text) out.append(document.createTextNode(text.replace(/\s+$/, '')));
-  for (const n of notes.filter(Boolean)) {
+  out.classList.toggle('err', !!o.err);
+  if (o.text) out.append(document.createTextNode(o.text.replace(/\s+$/, '')));
+  for (const n of o.notes || []) {
     const s = document.createElement('span');
     s.className = 'note';
     s.textContent = n;
     out.append(s);
+  }
+  if (o.by && o.by !== myName) {
+    const s = document.createElement('span');
+    s.className = 'note';
+    s.textContent = `run by ${o.by}`;
+    out.append(s);
+  }
+  for (const pkg of o.missing || []) {
+    const b = document.createElement('button');
+    b.className = 'install';
+    b.textContent = `📦 Install ${pkg}`;
+    b.onclick = () => install(pkg, c);
+    out.append(b);
   }
   out.hidden = !out.childNodes.length;
 }
@@ -246,55 +349,27 @@ function showOutput(c, text, notes, isErr) {
 async function run(c, fn = '') {
   if (busy) return false;
   setBusy(true);
-  clearTimeout(saveTimer);
+  await flushAll();
   const gutter = $('.gutter', c.el);
   gutter.textContent = '[*]'; gutter.classList.add('running');
   setStatus(fn ? `calling ${fn}()…` : 'building & running…');
-  let ok = true;
+  let ok = false;
   try {
-    const res = await fetch('/api/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cells: payload(), cell: c.id, fn }),
-    }).then(r => r.json());
-    funcs = res.funcs || funcs;
-    renderFns();
-    if (res.error) {
-      ok = false;
-      showOutput(c, res.error, [], true);
-      setStatus('build error', true);
-    } else {
-      const notes = [];
-      if (res.rebuilt) notes.push('↻ code changed, so the program was rebuilt and variables were reset');
-      if (res.note) notes.push(res.note);
-      if (res.called && !res.output.trim()) notes.unshift(`${res.called} printed nothing`);
-      showOutput(c, res.output, notes, false);
-      setStatus(res.called ? `ran ${res.called}` : 'ready');
-    }
+    const res = await api('/api/run', { cell: c.id, fn, name: myName });
+    ok = res.ok;
+    outputs[c.id] = res.out;
+    showOut(c, res.out);
+    setStatus(ok ? 'ready' : res.out.err ? 'build error' : 'stopped', !ok);
   } catch (e) {
-    ok = false;
-    showOutput(c, 'Could not reach the server. Is "go run ./web" still running?\n' + e, [], true);
+    showOut(c, { text: 'Could not reach the server. Is "go run ./web" still running?\n' + e, err: true });
     setStatus('server offline', true);
   }
-  gutter.textContent = `[${++counter}]`; gutter.classList.remove('running');
   setBusy(false);
   return ok;
 }
 
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    try {
-      const res = await fetch('/api/save', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cells: payload() }),
-      }).then(r => r.json());
-      if (!busy) { funcs = res.funcs; renderFns(); }
-    } catch { setStatus('not saved (server offline)', true); }
-  }, 500);
-}
-
 // Function names must be unique across ALL cells (they're one Go package),
-// so new cells get cell2, cell3, ... instead of all being called cell().
+// so new cells get part2, part3, ... instead of all being called part().
 function freeName(base) {
   const all = cells.map(c => c.code).join('\n');
   for (let n = cells.length + 1; ; n++) {
@@ -306,29 +381,137 @@ function addCell(join) {
   const code = join
     ? `func ${freeName('part')}() {\n\tfmt.Println("a function in the same file as the cell above")\n}\n`
     : `fmt.Println("hi")\n`;
-  const c = { id: uid(), code, join: join && cells.length > 0 };
-  cells.push(c); render(); scheduleSave();
-  const ta = $('textarea', c.el); ta.focus(); ta.select();
+  const id = uid(), last = cells[cells.length - 1];
+  focusId = id;
+  op({ op: 'add', id, code, join: join && cells.length > 0, after: last ? last.id : '' });
 }
 $('#add').onclick = () => addCell(false);
 $('#addJoined').onclick = () => addCell(true);
 
+// Download a library with "go get"; if it came from a cell's error, re-run that cell.
+async function install(pkg, cell) {
+  if (busy) return;
+  setBusy(true);
+  setStatus(`downloading ${pkg}… (can take a minute)`);
+  let res;
+  try {
+    res = await api('/api/get', { pkg, name: myName });
+  } catch (e) {
+    res = { ok: false, output: 'Could not reach the server.\n' + e };
+  }
+  setBusy(false);
+  if (res.ok) {
+    setStatus(`installed ${pkg}`);
+    if (cell) return run(cell);
+    alert(`Installed ${pkg}\n\n${res.output}\nNow use it in a cell with:  import "${pkg.split('@')[0]}"`);
+  } else {
+    setStatus('install failed', true);
+    if (cell) showOut(cell, { text: res.output, notes: ['go get failed'], err: true });
+    else alert(`go get ${pkg} failed:\n\n${res.output}`);
+  }
+}
+
+$('#addLib').onclick = () => {
+  const pkg = prompt('Go package to download (go get), for example:\n\ngonum.org/v1/gonum/mat\ngithub.com/fatih/color', '');
+  if (pkg && pkg.trim()) install(pkg.trim());
+};
+
 $('#runAll').onclick = async () => {
-  for (const c of cells) if (!(await run(c))) break;
+  for (const c of [...cells]) if (!(await run(c))) break;
 };
 
 $('#restart').onclick = async () => {
   setBusy(true);
-  await fetch('/api/restart', { method: 'POST' });
+  await fetch('/api/restart?name=' + encodeURIComponent(myName), { method: 'POST' });
   setBusy(false);
-  setStatus('restarted. Variables will be reset on the next run');
 };
 
-fetch('/api/notebook').then(r => r.json()).then(d => {
-  cells = d.cells; funcs = d.funcs || {};
-  render();
-  setStatus('ready');
-}).catch(() => setStatus('server offline', true));
+// ---- download / open notebook files ----
+$('#download').onclick = async () => {
+  await flushAll(); // include what was just typed
+  const a = document.createElement('a');
+  a.href = '/api/download';
+  a.download = '';
+  document.body.append(a); a.click(); a.remove();
+};
+
+$('#open').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f) openFile(f);
+});
+
+async function openFile(file) {
+  const text = await file.text();
+  let nbFile;
+  if (file.name.endsWith('.go')) {
+    nbFile = { cells: [{ id: 'g', code: text.replace(/\r\n/g, '\n') }] };
+  } else {
+    try { nbFile = JSON.parse(text); } catch { nbFile = null; }
+    if (!nbFile || !Array.isArray(nbFile.cells)) { alert(`${file.name} is not a Go Notebook file.`); return; }
+  }
+  if (!confirm(`Open ${file.name} (${nbFile.cells.length} cells)?\n\nThis replaces the current notebook for everyone. Download the current one first if you want to keep it.`)) return;
+  try {
+    await api('/api/import', { ...nbFile, name: myName });
+  } catch (err) {
+    alert('Could not open the file:\n' + err.message);
+  }
+}
+
+// ---- live connection: everyone sees the same notebook ----
+function renderPeople(names) {
+  const others = names.length - 1;
+  peopleEl.textContent = `👤 ${myName}` + (others > 0 ? `  ·  👥 ${others} other${others > 1 ? 's' : ''} here` : '');
+  peopleEl.title = 'Here now: ' + names.join(', ') + '\nClick to change your name';
+}
+peopleEl.onclick = () => {
+  const n = prompt('Your name (others see it when you edit or run cells):', myName);
+  if (n && n.trim()) { myName = n.trim().slice(0, 30); localStorage.setItem('nbName', myName); connect(); }
+};
+
+const editTimers = new Map();
+function connect() {
+  if (es) es.close();
+  es = new EventSource('/api/events?name=' + encodeURIComponent(myName));
+  es.addEventListener('hello', e => {
+    const d = JSON.parse(e.data);
+    outputs = d.outputs || {};
+    lastVersion = -1;
+    applyState(d.state);
+    for (const c of cells) showOut(c, outputs[c.id] || {});
+    setStatus('ready');
+  });
+  es.addEventListener('state', e => applyState(JSON.parse(e.data)));
+  es.addEventListener('running', e => {
+    const d = JSON.parse(e.data), c = find(d.id);
+    if (c) { const g = $('.gutter', c.el); g.textContent = '[*]'; g.classList.add('running'); }
+    if (d.by !== myName) setStatus(`${d.by} is running a cell…`);
+  });
+  es.addEventListener('output', e => {
+    const d = JSON.parse(e.data), c = find(d.id);
+    outputs[d.id] = d.out;
+    if (c) showOut(c, d.out);
+  });
+  es.addEventListener('outputs', e => {
+    outputs = JSON.parse(e.data) || {};
+    for (const c of cells) showOut(c, outputs[c.id] || {});
+  });
+  es.addEventListener('presence', e => renderPeople(JSON.parse(e.data)));
+  es.addEventListener('editing', e => {
+    const d = JSON.parse(e.data), c = find(d.id);
+    if (!c || d.by === ME) return;
+    const tag = $('.editing', c.el);
+    tag.textContent = `✎ ${d.name}`;
+    clearTimeout(editTimers.get(d.id));
+    editTimers.set(d.id, setTimeout(() => { tag.textContent = ''; }, 3000));
+  });
+  es.addEventListener('notice', e => setStatus(JSON.parse(e.data)));
+  es.onerror = () => setStatus('reconnecting…', true); // the browser retries by itself
+}
+connect();
 </script>
 </body>
 </html>

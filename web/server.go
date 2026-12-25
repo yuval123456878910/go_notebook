@@ -50,6 +50,11 @@ type Notebook struct {
 	builtSig string
 	funcs    map[string][]string // cell id -> callable functions
 	runs     map[string]string   // cell id -> hidden function holding the cell's statements
+	skipped  map[string]string   // cell id -> error, for cells left out of the current build
+
+	version   int                    // bumps on every edit
+	outputs   map[string]*CellOutput // cell id -> last output, shown to everyone
+	execCount int
 
 	proc   *exec.Cmd
 	stdin  io.WriteCloser
@@ -70,6 +75,9 @@ var (
 	mapKey    = regexp.MustCompile(`"([^"]+)":`)
 	cellFile  = regexp.MustCompile(`(?:\.[\\/])?cell_(\d+)\.go`)
 	cmdHeader = regexp.MustCompile(`(?m)^# command-line-arguments\r?\n`)
+	validPkg  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~/-]*(@[A-Za-z0-9._+-]+)?$`)
+	errCell   = regexp.MustCompile(`(?m)^Cell (\d+):\d+(?::\d+)?: (.*)$`) // an error's own line (not "\tCell 1:3: other declaration")
+	missing   = regexp.MustCompile(`no required module provides package ([^\s;]+)`)
 	runFrame  = regexp.MustCompile(`main\.__run_(\d+)\(\)`)
 	realPos   = regexp.MustCompile(`\[[^\]\n]*\.go:\d+(?::\d+)?\]`)
 )
@@ -158,19 +166,76 @@ func goCmd(dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
-func (nb *Notebook) ensureBuilt() (rebuilt bool, errText string) {
-	if nb.proc != nil && signature(nb.cells) == nb.builtSig {
-		return false, ""
+// ensureBuilt makes sure a program containing the target cell is running.
+// If other cells have compile errors, they are left out (skipped) so the
+// target can still run; skipped maps "Cell N" -> its first error.
+func (nb *Notebook) ensureBuilt(target string) (rebuilt bool, errText string, skipped []string) {
+	if nb.proc != nil && signature(nb.cells) == nb.builtSig && nb.skipped[target] == "" {
+		return false, "", nb.skippedNotes()
 	}
 	nb.stop()
-	if errText = nb.build(); errText != "" {
-		return true, errText
+	nb.skipped = map[string]string{}
+
+	tIdx := -1
+	for i, c := range nb.cells {
+		if c.ID == target {
+			tIdx = i
+		}
 	}
-	nb.builtSig = signature(nb.cells)
-	return true, ""
+	skip := map[int]bool{}
+	for {
+		errText = nb.build(skip)
+		if errText == "" {
+			nb.builtSig = signature(nb.cells)
+			return true, "", nb.skippedNotes()
+		}
+		// Which cells have errors? Leave them out and try again,
+		// unless it's the cell being run (then that error is the answer).
+		bad := map[int]string{}
+		for _, m := range errCell.FindAllStringSubmatch(errText, -1) {
+			var n int
+			fmt.Sscan(m[1], &n)
+			if _, seen := bad[n-1]; !seen {
+				bad[n-1] = strings.TrimSpace(m[2])
+			}
+		}
+		_, targetBad := bad[tIdx]
+		newBad := false
+		for i := range bad {
+			if !skip[i] && i >= 0 && i < len(nb.cells) {
+				newBad = true
+			}
+		}
+		if targetBad || !newBad || tIdx < 0 {
+			if targetBad && len(skip) > 0 {
+				errText += "\nThis cell may use something from a cell that has its own error:\n"
+				for _, note := range nb.skippedNotes() {
+					errText += "  " + strings.TrimPrefix(note, "⚠ skipped ") + "\n"
+				}
+			}
+			nb.skipped = map[string]string{}
+			return true, errText, nil
+		}
+		for i, msg := range bad {
+			if i >= 0 && i < len(nb.cells) && !skip[i] {
+				skip[i] = true
+				nb.skipped[nb.cells[i].ID] = fmt.Sprintf("Cell %d: %s", i+1, msg)
+			}
+		}
+	}
 }
 
-func (nb *Notebook) build() string {
+func (nb *Notebook) skippedNotes() []string {
+	var notes []string
+	for _, c := range nb.cells {
+		if msg := nb.skipped[c.ID]; msg != "" {
+			notes = append(notes, "⚠ skipped "+msg)
+		}
+	}
+	return notes
+}
+
+func (nb *Notebook) build(skip map[int]bool) string {
 	os.MkdirAll(nb.work, 0755)
 	old, _ := filepath.Glob(filepath.Join(nb.work, "cell_*.go"))
 	for _, f := range old {
@@ -189,7 +254,16 @@ func (nb *Notebook) build() string {
 
 	files := []string{}
 	runs := map[int]string{}
-	for _, g := range groups {
+	for _, full := range groups {
+		var g []int // the group without skipped (broken) cells
+		for _, i := range full {
+			if !skip[i] {
+				g = append(g, i)
+			}
+		}
+		if len(g) == 0 {
+			continue
+		}
 		name := fmt.Sprintf("cell_%d.go", g[0]+1)
 		os.WriteFile(filepath.Join(nb.work, name), []byte(buildGroup(nb.cells, g, runs)), 0644)
 		files = append(files, name)
@@ -341,18 +415,9 @@ func (nb *Notebook) call(name string) (output, note string) {
 // ---------- HTTP ----------
 
 type runReq struct {
-	Cells []Cell `json:"cells"`
-	Cell  string `json:"cell"`
-	Fn    string `json:"fn"`
-}
-
-type runResp struct {
-	Output  string              `json:"output"`
-	Error   string              `json:"error,omitempty"`
-	Note    string              `json:"note,omitempty"`
-	Called  string              `json:"called,omitempty"`
-	Rebuilt bool                `json:"rebuilt"`
-	Funcs   map[string][]string `json:"funcs"`
+	Cell string `json:"cell"`
+	Fn   string `json:"fn"`
+	Name string `json:"name"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -360,9 +425,67 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// runCell builds if needed and runs a cell (or one function of it).
+// Call with nb.mu held. ok is false on a build error, panic or timeout.
+func (nb *Notebook) runCell(cell, fn, by string) (out *CellOutput, ok bool) {
+	out = &CellOutput{By: by}
+	rebuilt, errText, skipped := nb.ensureBuilt(cell)
+	if errText != "" {
+		out.Text, out.Err = errText, true
+		seen := map[string]bool{}
+		for _, m := range missing.FindAllStringSubmatch(errText, -1) {
+			if !seen[m[1]] {
+				seen[m[1]] = true
+				out.Missing = append(out.Missing, m[1])
+			}
+		}
+		return out, false
+	}
+	if rebuilt {
+		out.Notes = append(out.Notes, "↻ code changed, so the program was rebuilt and variables were reset")
+	}
+	out.Notes = append(out.Notes, skipped...) // other cells left out because of their errors
+
+	// A function button calls just that one. Run runs the cell's plain code
+	// if it has any; otherwise it calls every function in the cell, in order.
+	toCall := nb.funcs[cell]
+	if run := nb.runs[cell]; run != "" {
+		toCall = []string{run}
+	}
+	if fn != "" {
+		toCall = []string{fn}
+	}
+	if len(toCall) == 0 {
+		out.Notes = append(out.Notes, "✓ defined")
+		return out, true
+	}
+	var called []string
+	ok = true
+	for _, f := range toCall {
+		if !strings.HasPrefix(f, "__run_") {
+			called = append(called, f+"()")
+		}
+		text, note := nb.call(f)
+		out.Text += text
+		if note != "" { // panic or timeout: stop here
+			if !strings.HasPrefix(f, "__run_") {
+				note = f + "(): " + note
+			}
+			out.Notes = append(out.Notes, note)
+			ok = false
+			break
+		}
+	}
+	if len(called) > 0 && strings.TrimSpace(out.Text) == "" {
+		out.Notes = append([]string{strings.Join(called, ", ") + " printed nothing"}, out.Notes...)
+	}
+	return out, ok
+}
+
 func main() {
 	root := flag.String("root", ".", "project folder (with main.go and run.go)")
-	addr := flag.String("addr", "localhost:8080", "address to listen on")
+	addr := flag.String("addr", "localhost:8080", "address to listen on; use 0.0.0.0:8080 to share on your network")
+	token := flag.String("token", "", "password needed to open the notebook (made up automatically when shared on a network)")
 	flag.Parse()
 
 	abs, _ := filepath.Abs(*root)
@@ -371,96 +494,97 @@ func main() {
 			log.Fatalf("%s not found in %s, so run this from the project folder: go run ./web", f, abs)
 		}
 	}
-	nb := &Notebook{root: abs, work: filepath.Join(abs, "web", "work")}
+	nb := &Notebook{root: abs, work: filepath.Join(abs, "web", "work"), outputs: map[string]*CellOutput{}}
 	os.MkdirAll(nb.work, 0755)
 	nb.load()
 
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(indexHTML)
 	})
 
-	http.HandleFunc("/api/notebook", func(w http.ResponseWriter, r *http.Request) {
-		nb.mu.Lock()
-		defer nb.mu.Unlock()
-		writeJSON(w, map[string]any{"cells": nb.cells, "funcs": nb.rawFuncs()})
-	})
+	mux.HandleFunc("/api/events", nb.handleEvents)
+	mux.HandleFunc("/api/op", nb.handleOp)
+	mux.HandleFunc("/api/download", nb.handleDownload)
+	mux.HandleFunc("/api/import", nb.handleImport)
 
-	http.HandleFunc("/api/save", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/run", func(w http.ResponseWriter, r *http.Request) {
 		var req runReq
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			http.Error(w, "bad json", 400)
 			return
 		}
+		by := cleanName(req.Name)
+		hub.send("running", map[string]string{"id": req.Cell, "by": by})
 		nb.mu.Lock()
 		defer nb.mu.Unlock()
-		nb.cells = req.Cells
-		nb.save()
-		writeJSON(w, map[string]any{"funcs": nb.rawFuncs()})
+		out, ok := nb.runCell(req.Cell, req.Fn, by)
+		nb.execCount++
+		out.Count = nb.execCount
+		nb.outputs[req.Cell] = out
+		hub.send("output", map[string]any{"id": req.Cell, "out": out})
+		hub.send("state", nb.state()) // the function buttons may have changed
+		writeJSON(w, map[string]any{"ok": ok, "out": out})
 	})
 
-	http.HandleFunc("/api/run", func(w http.ResponseWriter, r *http.Request) {
-		var req runReq
+	// Install a library: runs "go get <pkg>" in the project folder.
+	mux.HandleFunc("/api/get", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Pkg  string `json:"pkg"`
+			Name string `json:"name"`
+		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			http.Error(w, "bad json", 400)
 			return
 		}
+		pkg := strings.TrimSpace(req.Pkg)
+		if !validPkg.MatchString(pkg) {
+			writeJSON(w, map[string]any{"ok": false, "output": "not a valid package path: " + pkg})
+			return
+		}
+		if !strings.Contains(pkg, "@") {
+			pkg += "@latest"
+		}
+		hub.send("notice", cleanName(req.Name)+" is installing "+pkg+"…")
 		nb.mu.Lock()
 		defer nb.mu.Unlock()
-		nb.cells = req.Cells
-		nb.save()
-
-		resp := runResp{}
-		rebuilt, errText := nb.ensureBuilt()
-		resp.Rebuilt = rebuilt
-		if errText != "" {
-			resp.Error = errText
-			resp.Funcs = nb.rawFuncs()
-			writeJSON(w, resp)
-			return
+		out, err := goCmd(nb.root, "get", pkg)
+		nb.builtSig = "" // rebuild on the next run
+		if out == "" && err == nil {
+			out = "already installed: " + pkg
 		}
-		resp.Funcs = nb.funcs
-
-		// A function button calls just that one. Run runs the cell's plain code
-		// if it has any; otherwise it calls every function in the cell, in order.
-		toCall := nb.funcs[req.Cell]
-		if run := nb.runs[req.Cell]; run != "" {
-			toCall = []string{run}
+		if err == nil {
+			hub.send("notice", cleanName(req.Name)+" installed "+pkg)
 		}
-		if req.Fn != "" {
-			toCall = []string{req.Fn}
-		}
-		if len(toCall) == 0 {
-			resp.Note = "✓ defined"
-			writeJSON(w, resp)
-			return
-		}
-		var called []string
-		for _, fn := range toCall {
-			if !strings.HasPrefix(fn, "__run_") {
-				called = append(called, fn+"()")
-			}
-			out, note := nb.call(fn)
-			resp.Output += out
-			if note != "" { // panic or timeout: stop here
-				resp.Note = note
-				if !strings.HasPrefix(fn, "__run_") {
-					resp.Note = fn + "(): " + note
-				}
-				break
-			}
-		}
-		resp.Called = strings.Join(called, ", ")
-		writeJSON(w, resp)
+		writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 	})
 
-	http.HandleFunc("/api/restart", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/restart", func(w http.ResponseWriter, r *http.Request) {
 		nb.mu.Lock()
 		defer nb.mu.Unlock()
 		nb.stop()
+		hub.send("notice", cleanName(r.URL.Query().Get("name"))+" restarted the program, so variables are reset")
 		writeJSON(w, map[string]any{"ok": true})
 	})
 
-	fmt.Printf("Go Notebook running at http://%s\n", *addr)
-	log.Fatal(http.ListenAndServe(*addr, nil))
+	// Shared on a network? Then a token is required, so only people you give
+	// the link to can run code on this computer.
+	host := strings.Split(*addr, ":")[0]
+	local := host == "localhost" || host == "127.0.0.1"
+	if !local && *token == "" {
+		*token = randomToken()
+	}
+	link := "http://" + *addr
+	if !local {
+		link = "http://<this computer's IP>:" + strings.TrimPrefix(*addr, host+":")
+	}
+	if *token != "" {
+		link += "/?token=" + *token
+	}
+	fmt.Printf("Go Notebook running at %s\n", link)
+	if !local {
+		fmt.Println("Anyone with this link can run code on this computer. Share it only with people you trust.")
+	}
+	log.Fatal(http.ListenAndServe(*addr, requireToken(*token, mux)))
 }
