@@ -1,0 +1,12 @@
+[
+  {
+    "id": "czt7i4a7",
+    "code": "var x int = 1\n",
+    "join": false
+  },
+  {
+    "id": "cwe8vvit",
+    "code": "fmt.Println(x)",
+    "join": false
+  }
+]

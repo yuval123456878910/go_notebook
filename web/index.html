@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Go Notebook</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --code-bg: #fbfbfa;
+    --ink: #1d1d1f; --muted: #6b6b70; --line: #e2e2de;
+    --accent: #007d9c; --accent-soft: #e6f4f8;
+    --err: #b3261e; --err-bg: #fdf2f1;
+    --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: rgba(246,246,244,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 920px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 8px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  h1 span { color: var(--accent); }
+  .status { margin-right: auto; margin-left: 12px; font-size: 12px; color: var(--muted); }
+  .status.bad { color: var(--err); }
+  button { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: #b9b9b4; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.icon { padding: 4px 8px; color: var(--muted); }
+  main { max-width: 920px; margin: 20px auto; padding: 0 20px 120px; }
+  .help { color: var(--muted); font-size: 13px; margin: 0 0 18px 64px; }
+  .help code { font-family: var(--mono); font-size: 12px; background: #ececea; padding: 1px 4px; border-radius: 4px; }
+  .cell { display: grid; grid-template-columns: 56px 1fr; gap: 8px; margin-bottom: 14px; }
+  .gutter { font: 12px var(--mono); color: var(--muted); text-align: right; padding-top: 11px; }
+  .gutter.running { color: var(--accent); }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .cell:focus-within .box { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  /* editor = colored <pre> behind a transparent <textarea>, same font and size */
+  .editor { position: relative; background: var(--code-bg); }
+  .editor textarea, .editor .hl {
+    display: block; width: 100%; margin: 0; border: 0; padding: 10px 12px; min-height: 64px;
+    font: 13px/1.55 var(--mono); tab-size: 4; letter-spacing: 0; font-variant-ligatures: none;
+    white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+  }
+  .editor .hl { position: absolute; inset: 0; pointer-events: none; color: var(--ink); overflow: hidden; }
+  .editor textarea { position: relative; outline: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--ink); }
+  .editor textarea::selection { background: rgba(0,125,156,.22); color: transparent; }
+  .t-kw  { color: #8839c4; }
+  .t-ty  { color: #007d9c; }
+  .t-bi  { color: #c2410c; }
+  .t-fn  { color: #1f5fc9; }
+  .t-str { color: #1a7f37; }
+  .t-num { color: #b35900; }
+  .t-com { color: #8b8b90; font-style: italic; }
+  .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border-top: 1px solid var(--line); }
+  .fns { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { font: 12px var(--mono); padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .spacer { flex: 1; }
+  .out { margin: 0; padding: 9px 12px; border-top: 1px solid var(--line); font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .out.err { color: var(--err); background: var(--err-bg); }
+  .out .note { display: block; color: var(--muted); font: 12px system-ui, sans-serif; margin-top: 4px; }
+  .out .note:first-child { margin-top: 0; }
+  .add { margin-left: 64px; }
+  /* joined blocks: drawn as one connected box */
+  .cell.joined { margin-top: -1px; }
+  .cell.joined .box { border-top: 1px dashed var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
+  .cell.has-next { margin-bottom: 0; }
+  .cell.has-next .box { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-color: transparent; }
+  .cell.has-next.cell:focus-within .box, .cell.joined:focus-within .box { position: relative; z-index: 1; }
+  button.join.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .file-tag { font: 11px var(--mono); color: var(--muted); }
+  kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1><span>Go</span> Notebook</h1>
+    <div class="status" id="status">loading…</div>
+    <button id="runAll" class="primary">▶ Run all</button>
+    <button id="restart" title="Stop the program and reset all variables">↻ Restart</button>
+  </div>
+</header>
+<main>
+  <p class="help">
+    Write Go like in a notebook: plain code such as <code>x := 2</code> or <code>fmt.Println(x)</code> runs when you press <b>Run</b> (<kbd>Shift</kbd>+<kbd>Enter</kbd>),
+    and a value on the last line is printed. <code>func</code>, <code>type</code>, <code>var</code> and <code>const</code> are shared by every cell, and <code>fmt</code>, <code>strings</code>, <code>math</code> and the like are imported for you.
+    A cell with only functions calls them all on Run, and you can click a name to call just that one.
+    Use <code>var</code> (not <code>:=</code>) for values other cells should see. Changing code resets them.
+  </p>
+  <div id="cells"></div>
+  <button class="add" id="add">+ Code cell</button>
+  <button id="addJoined" title="A block in the same file as the cell above, so it shares its imports">+ Joined block</button>
+</main>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const cellsEl = $('#cells'), statusEl = $('#status');
+let cells = [], funcs = {}, counter = 0, busy = false, saveTimer;
+
+const uid = () => 'c' + Math.random().toString(36).slice(2, 9);
+const payload = () => cells.map(({ id, code, join }) => ({ id, code, join: !!join }));
+
+function setStatus(text, bad = false) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle('bad', bad);
+}
+
+// ---- Go syntax highlighting ----
+const KW = new Set('break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(' '));
+const TY = new Set('any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr'.split(' '));
+const BI = new Set('append cap clear close complex copy delete imag len make max min new panic print println real recover true false nil iota'.split(' '));
+const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\\n]|\\.)*"?|`[^`]*`?|'(?:[^'\\\n]|\\.)*'?)|(\b0[xXbBoO][\da-fA-F_]+\b|\b\d[\d_]*(?:\.\d*)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_]\w*)/g;
+const esc = s => s.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+
+function highlight(code) {
+  let html = '', last = 0, m;
+  TOKEN.lastIndex = 0;
+  while ((m = TOKEN.exec(code))) {
+    html += esc(code.slice(last, m.index));
+    last = TOKEN.lastIndex;
+    let cls = m[1] ? 't-com' : m[2] ? 't-str' : m[3] ? 't-num' : '';
+    if (m[4]) {
+      const w = m[4];
+      cls = KW.has(w) ? 't-kw' : TY.has(w) ? 't-ty' : BI.has(w) ? 't-bi'
+          : /^\s*\(/.test(code.slice(last)) ? 't-fn' : '';
+    }
+    html += cls ? `<span class="${cls}">${esc(m[0])}</span>` : esc(m[0]);
+  }
+  html += esc(code.slice(last));
+  return html + '\n'; // keeps a trailing empty line the same height as the textarea
+}
+
+function autosize(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
+
+function makeCell(c) {
+  const el = document.createElement('div');
+  el.className = 'cell';
+  el.innerHTML = `
+    <div class="gutter">[ ]</div>
+    <div class="box">
+      <div class="editor"><pre class="hl" aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>
+      <div class="tools">
+        <button class="run primary" title="Run (Shift+Enter)">▶ Run</button>
+        <span class="fns"></span>
+        <span class="spacer"></span>
+        <span class="file-tag"></span>
+        <button class="icon join" title="Join: put this block in the same file as the cell above (shares imports)">⛓ join</button>
+        <button class="icon up" title="Move up">↑</button>
+        <button class="icon down" title="Move down">↓</button>
+        <button class="icon del" title="Delete cell">✕</button>
+      </div>
+      <pre class="out" hidden></pre>
+    </div>`;
+  const ta = $('textarea', el), hl = $('.hl', el);
+  ta.value = c.code;
+  hl.innerHTML = highlight(c.code);
+  ta.addEventListener('input', () => { c.code = ta.value; hl.innerHTML = highlight(ta.value); autosize(ta); scheduleSave(); });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      ta.setRangeText('\t', ta.selectionStart, ta.selectionEnd, 'end');
+      ta.dispatchEvent(new Event('input'));
+    } else if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      run(c);
+    } else if (e.key === 'Enter') {
+      // keep the indentation of the current line
+      const start = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1;
+      const indent = ta.value.slice(start).match(/^\t*/)[0];
+      const extra = ta.value.slice(start, ta.selectionStart).trimEnd().endsWith('{') ? '\t' : '';
+      e.preventDefault();
+      ta.setRangeText('\n' + indent + extra, ta.selectionStart, ta.selectionEnd, 'end');
+      ta.dispatchEvent(new Event('input'));
+    }
+  });
+  $('.run', el).onclick = () => run(c);
+  $('.del', el).onclick = () => {
+    if (c.code.trim() && !confirm('Delete this cell?')) return;
+    cells = cells.filter(x => x !== c); render(); scheduleSave();
+  };
+  $('.join', el).onclick = () => { c.join = !c.join; render(); scheduleSave(); };
+  $('.up', el).onclick = () => move(c, -1);
+  $('.down', el).onclick = () => move(c, 1);
+  c.el = el;
+  return el;
+}
+
+function move(c, d) {
+  const i = cells.indexOf(c), j = i + d;
+  if (j < 0 || j >= cells.length) return;
+  [cells[i], cells[j]] = [cells[j], cells[i]];
+  render(); scheduleSave();
+}
+
+function render() {
+  cellsEl.replaceChildren(...cells.map(c => c.el || makeCell(c)));
+  let file = 0;
+  cells.forEach((c, i) => {
+    const joined = i > 0 && !!c.join;
+    const nextJoined = !!(cells[i + 1] && cells[i + 1].join);
+    if (!joined) file = i + 1;
+    c.el.classList.toggle('joined', joined);
+    c.el.classList.toggle('has-next', nextJoined);
+    const jb = $('.join', c.el);
+    jb.hidden = i === 0;
+    jb.classList.toggle('on', joined);
+    jb.textContent = joined ? '⛓ joined' : '⛓ join';
+    $('.file-tag', c.el).textContent = (joined || nextJoined) ? `file ${file}` : '';
+    autosize($('textarea', c.el));
+  });
+  renderFns();
+}
+
+function renderFns() {
+  for (const c of cells) {
+    const box = $('.fns', c.el);
+    box.replaceChildren(...(funcs[c.id] || []).map(name => {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = name + '()';
+      b.title = 'Call ' + name + '()';
+      b.onclick = () => run(c, name);
+      return b;
+    }));
+  }
+}
+
+function setBusy(on) {
+  busy = on;
+  document.querySelectorAll('button').forEach(b => b.disabled = on);
+}
+
+function showOutput(c, text, notes, isErr) {
+  const out = $('.out', c.el);
+  out.replaceChildren();
+  out.classList.toggle('err', !!isErr);
+  if (text) out.append(document.createTextNode(text.replace(/\s+$/, '')));
+  for (const n of notes.filter(Boolean)) {
+    const s = document.createElement('span');
+    s.className = 'note';
+    s.textContent = n;
+    out.append(s);
+  }
+  out.hidden = !out.childNodes.length;
+}
+
+async function run(c, fn = '') {
+  if (busy) return false;
+  setBusy(true);
+  clearTimeout(saveTimer);
+  const gutter = $('.gutter', c.el);
+  gutter.textContent = '[*]'; gutter.classList.add('running');
+  setStatus(fn ? `calling ${fn}()…` : 'building & running…');
+  let ok = true;
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cells: payload(), cell: c.id, fn }),
+    }).then(r => r.json());
+    funcs = res.funcs || funcs;
+    renderFns();
+    if (res.error) {
+      ok = false;
+      showOutput(c, res.error, [], true);
+      setStatus('build error', true);
+    } else {
+      const notes = [];
+      if (res.rebuilt) notes.push('↻ code changed, so the program was rebuilt and variables were reset');
+      if (res.note) notes.push(res.note);
+      if (res.called && !res.output.trim()) notes.unshift(`${res.called} printed nothing`);
+      showOutput(c, res.output, notes, false);
+      setStatus(res.called ? `ran ${res.called}` : 'ready');
+    }
+  } catch (e) {
+    ok = false;
+    showOutput(c, 'Could not reach the server. Is "go run ./web" still running?\n' + e, [], true);
+    setStatus('server offline', true);
+  }
+  gutter.textContent = `[${++counter}]`; gutter.classList.remove('running');
+  setBusy(false);
+  return ok;
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const res = await fetch('/api/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cells: payload() }),
+      }).then(r => r.json());
+      if (!busy) { funcs = res.funcs; renderFns(); }
+    } catch { setStatus('not saved (server offline)', true); }
+  }, 500);
+}
+
+// Function names must be unique across ALL cells (they're one Go package),
+// so new cells get cell2, cell3, ... instead of all being called cell().
+function freeName(base) {
+  const all = cells.map(c => c.code).join('\n');
+  for (let n = cells.length + 1; ; n++) {
+    if (!new RegExp(`\\bfunc\\s+${base}${n}\\s*\\(`).test(all)) return base + n;
+  }
+}
+
+function addCell(join) {
+  const code = join
+    ? `func ${freeName('part')}() {\n\tfmt.Println("a function in the same file as the cell above")\n}\n`
+    : `fmt.Println("hi")\n`;
+  const c = { id: uid(), code, join: join && cells.length > 0 };
+  cells.push(c); render(); scheduleSave();
+  const ta = $('textarea', c.el); ta.focus(); ta.select();
+}
+$('#add').onclick = () => addCell(false);
+$('#addJoined').onclick = () => addCell(true);
+
+$('#runAll').onclick = async () => {
+  for (const c of cells) if (!(await run(c))) break;
+};
+
+$('#restart').onclick = async () => {
+  setBusy(true);
+  await fetch('/api/restart', { method: 'POST' });
+  setBusy(false);
+  setStatus('restarted. Variables will be reset on the next run');
+};
+
+fetch('/api/notebook').then(r => r.json()).then(d => {
+  cells = d.cells; funcs = d.funcs || {};
+  render();
+  setStatus('ready');
+}).catch(() => setStatus('server offline', true));
+</script>
+</body>
+</html>
