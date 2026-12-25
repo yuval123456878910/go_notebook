@@ -51,6 +51,7 @@ type Notebook struct {
 	funcs    map[string][]string // cell id -> callable functions
 	runs     map[string]string   // cell id -> hidden function holding the cell's statements
 	skipped  map[string]string   // cell id -> error, for cells left out of the current build
+	useGoRun bool                // Windows blocked runner.exe: start the program with "go run"
 
 	version   int                    // bumps on every edit
 	outputs   map[string]*CellOutput // cell id -> last output, shown to everyone
@@ -77,6 +78,7 @@ var (
 	cmdHeader = regexp.MustCompile(`(?m)^# command-line-arguments\r?\n`)
 	validPkg  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~/-]*(@[A-Za-z0-9._+-]+)?$`)
 	errCell   = regexp.MustCompile(`(?m)^Cell (\d+):\d+(?::\d+)?: (.*)$`) // an error's own line (not "\tCell 1:3: other declaration")
+	goRunExit = regexp.MustCompile(`(?m)^exit status \d+\r?\n?`)
 	missing   = regexp.MustCompile(`no required module provides package ([^\s;]+)`)
 	runFrame  = regexp.MustCompile(`main\.__run_(\d+)\(\)`)
 	realPos   = regexp.MustCompile(`\[[^\]\n]*\.go:\d+(?::\d+)?\]`)
@@ -316,17 +318,32 @@ func (nb *Notebook) build(skip map[int]bool) string {
 		}
 	}
 
-	return nb.start(runner)
+	return nb.start(runner, files)
 }
 
-func (nb *Notebook) start(runner string) string {
-	cmd := exec.Command(runner)
+// start runs the built program. If Windows refuses to run the new
+// runner.exe (Smart App Control / an Application Control policy blocks
+// unsigned programs), it runs the same code with "go run" instead, which
+// is how the notebook server itself was started. (Added at the user's
+// request for their own PC.)
+func (nb *Notebook) start(runner string, files []string) string {
+	var cmd *exec.Cmd
+	if nb.useGoRun {
+		cmd = exec.Command("go", append([]string{"run", "run.go", "func_map.go"}, files...)...)
+	} else {
+		cmd = exec.Command(runner)
+	}
 	cmd.Dir = nb.work
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
 	stderr := &bytes.Buffer{}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		if !nb.useGoRun {
+			log.Printf("cannot run %s (%v); using \"go run\" from now on", runner, err)
+			nb.useGoRun = true
+			return nb.start(runner, files)
+		}
 		return "cannot start program: " + err.Error()
 	}
 	ch := make(chan string, 64)
@@ -345,7 +362,11 @@ func (nb *Notebook) start(runner string) string {
 	}()
 	nb.proc, nb.stdin, nb.out, nb.stderr = cmd, stdin, ch, stderr
 
-	if text, status := nb.readUntilPrompt(10 * time.Second); status != "ok" {
+	wait := 10 * time.Second
+	if nb.useGoRun {
+		wait = 60 * time.Second // go run links the program first
+	}
+	if text, status := nb.readUntilPrompt(wait); status != "ok" {
 		msg := nb.collectExit(status)
 		return "program did not start (" + status + "):\n" + text + msg
 	}
@@ -379,14 +400,27 @@ func (nb *Notebook) collectExit(status string) string {
 		return ""
 	}
 	if status == "timeout" {
-		nb.proc.Process.Kill()
+		nb.kill()
 	}
 	for range nb.out {
 	}
 	nb.proc.Wait()
 	msg := nb.stderr.String()
+	if nb.useGoRun {
+		msg = goRunExit.ReplaceAllString(msg, "") // "go run" adds "exit status 2"
+	}
 	nb.proc, nb.builtSig = nil, ""
 	return msg
+}
+
+// kill stops the program. With "go run" the real program is a child of the
+// go command, so on Windows the whole process tree is stopped.
+func (nb *Notebook) kill() {
+	if nb.useGoRun && runtime.GOOS == "windows" {
+		exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprint(nb.proc.Process.Pid)).Run()
+		return
+	}
+	nb.proc.Process.Kill()
 }
 
 func (nb *Notebook) stop() {
@@ -394,7 +428,7 @@ func (nb *Notebook) stop() {
 		return
 	}
 	nb.stdin.Close()
-	nb.proc.Process.Kill()
+	nb.kill()
 	nb.collectExit("stopped")
 }
 
