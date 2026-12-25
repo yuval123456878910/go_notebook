@@ -307,12 +307,11 @@ function makeCell(c) {
       e.preventDefault();
       run(c);
     } else if (e.key === 'Enter') {
-      // keep the indentation of the current line
+      // new line gets the same indentation as the current line (no extra tab after "{")
       const start = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1;
-      const indent = ta.value.slice(start).match(/^\t*/)[0];
-      const extra = ta.value.slice(start, ta.selectionStart).trimEnd().endsWith('{') ? '\t' : '';
+      const indent = ta.value.slice(start).match(/^[\t ]*/)[0];
       e.preventDefault();
-      ta.setRangeText('\n' + indent + extra, ta.selectionStart, ta.selectionEnd, 'end');
+      ta.setRangeText('\n' + indent, ta.selectionStart, ta.selectionEnd, 'end');
       ta.dispatchEvent(new Event('input'));
     }
   });
