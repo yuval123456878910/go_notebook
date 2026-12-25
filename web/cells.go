@@ -304,16 +304,10 @@ func buildScript(cells []Cell) []byte {
 			fmt.Fprintf(&mainBody, "\t%s()\n", fn)
 			continue
 		}
-		// A cell with only functions: Run calls them all, so main does too.
+		// A cell with only functions: Run calls its plain functions (never
+		// methods), so main does too.
 		for _, f := range funcDecl.FindAllStringSubmatch(c.Code, -1) {
-			switch {
-			case f[1] != "":
-				if !made[f[1]] {
-					made[f[1]] = true
-					fmt.Fprintf(&instances, "var %sInstance = new(%s)\n", f[1], f[1])
-				}
-				fmt.Fprintf(&mainBody, "\t%sInstance.%s()\n", f[1], f[2])
-			case f[2] != "main" && f[2] != "init":
+			if f[1] == "" && f[2] != "main" && f[2] != "init" {
 				fmt.Fprintf(&mainBody, "\t%s()\n", f[2])
 			}
 		}

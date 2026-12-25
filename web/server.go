@@ -481,8 +481,15 @@ func (nb *Notebook) runCell(cell, fn, by string) (out *CellOutput, ok bool) {
 	out.Notes = append(out.Notes, skipped...) // other cells left out because of their errors
 
 	// A function button calls just that one. Run runs the cell's plain code
-	// if it has any; otherwise it calls every function in the cell, in order.
-	toCall := nb.funcs[cell]
+	// if it has any; otherwise it calls the cell's plain functions, in order.
+	// Methods (App.Try) are never called by Run: they need an object that is
+	// set up first, so they only run from their own button.
+	var toCall []string
+	for _, f := range nb.funcs[cell] {
+		if !strings.Contains(f, ".") {
+			toCall = append(toCall, f)
+		}
+	}
 	if run := nb.runs[cell]; run != "" {
 		toCall = []string{run}
 	}
