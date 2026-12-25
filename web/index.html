@@ -6,32 +6,46 @@
 <title>Go Notebook</title>
 <style>
   :root {
-    --bg: #f6f6f4; --panel: #ffffff; --code-bg: #fbfbfa;
-    --ink: #1d1d1f; --muted: #6b6b70; --line: #e2e2de;
-    --accent: #007d9c; --accent-soft: #e6f4f8;
-    --err: #b3261e; --err-bg: #fdf2f1;
+    --bg: #f5f6f7; --panel: #ffffff; --code-bg: #fbfbfc;
+    --ink: #17181c; --muted: #6b6e76; --line: #e3e5e8; --line-strong: #c9ccd1;
+    --accent: #007d9c; --accent-ink: #006580; --accent-soft: #e5f3f7;
+    --err: #b3261e; --err-bg: #fdf2f1; --warn: #a15c07;
     --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+    --shadow: 0 1px 2px rgba(16,24,40,.06);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { position: sticky; top: 0; z-index: 2; background: rgba(246,246,244,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
-  .bar { max-width: 1100px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  h1 { font-size: 16px; margin: 0; font-weight: 650; }
-  h1 span { color: var(--accent); }
-  .status { margin-right: auto; margin-left: 12px; font-size: 12px; color: var(--muted); }
+
+  /* icons */
+  .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ic.fill { fill: currentColor; stroke: none; }
+
+  header { position: sticky; top: 0; z-index: 5; background: rgba(245,246,247,.88); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1100px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; margin: 0; }
+  .logo { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: #fff; font: 700 11px/1 var(--mono); letter-spacing: -.5px; }
+  .status { margin-right: auto; margin-left: 10px; font-size: 12px; color: var(--muted); }
   .status.bad { color: var(--err); }
-  button { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: #b9b9b4; }
+  .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+
+  button { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px; cursor: pointer; box-shadow: var(--shadow); transition: border-color .12s, background .12s; }
+  button:hover:not(:disabled) { border-color: var(--line-strong); }
   button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.icon { padding: 4px 8px; color: var(--muted); }
+  button.primary:hover:not(:disabled) { background: var(--accent-ink); border-color: var(--accent-ink); }
+  button.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+  button.ghost:hover:not(:disabled) { background: rgba(0,0,0,.05); color: var(--ink); border-color: transparent; }
+  button.icon { padding: 5px; }
+  button.danger:hover:not(:disabled) { color: var(--err); }
+
   main { max-width: 920px; margin: 20px auto; padding: 0 20px 120px; }
   .help { color: var(--muted); font-size: 13px; margin: 0 0 18px 64px; }
-  .help code { font-family: var(--mono); font-size: 12px; background: #ececea; padding: 1px 4px; border-radius: 4px; }
+  .help code { font-family: var(--mono); font-size: 12px; background: #eceef0; padding: 1px 4px; border-radius: 4px; }
   .cell { display: grid; grid-template-columns: 56px 1fr; gap: 8px; margin-bottom: 14px; }
   .gutter { font: 12px var(--mono); color: var(--muted); text-align: right; padding-top: 11px; }
   .gutter.running { color: var(--accent); }
-  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
   .cell:focus-within .box { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   /* editor = colored <pre> behind a transparent <textarea>, same font and size */
   .editor { position: relative; background: var(--code-bg); }
@@ -50,42 +64,78 @@
   .t-str { color: #1a7f37; }
   .t-num { color: #b35900; }
   .t-com { color: #8b8b90; font-style: italic; }
-  .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border-top: 1px solid var(--line); }
-  .fns { display: flex; gap: 4px; flex-wrap: wrap; }
-  .chip { font: 12px var(--mono); padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 8px; border-top: 1px solid var(--line); }
+  .tools .run { padding: 4px 10px 4px 8px; }
+  .fns { display: flex; gap: 4px; flex-wrap: wrap; margin-left: 4px; }
+  .chip { font: 12px var(--mono); padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); border-color: transparent; color: var(--accent); box-shadow: none; }
   .spacer { flex: 1; }
   .out { margin: 0; padding: 9px 12px; border-top: 1px solid var(--line); font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
   .out.err { color: var(--err); background: var(--err-bg); }
-  .out .note { display: block; color: var(--muted); font: 12px system-ui, sans-serif; margin-top: 4px; }
+  .out .note { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 12px system-ui, sans-serif; margin-top: 4px; }
+  .out .note .ic { width: 13px; height: 13px; }
+  .out .note.warn { color: var(--warn); }
   .out .note:first-child { margin-top: 0; }
-  .add { margin-left: 64px; }
+  .adds { display: flex; gap: 6px; margin-left: 64px; }
   /* joined blocks: drawn as one connected box */
   .cell.joined { margin-top: -1px; }
   .cell.joined .box { border-top: 1px dashed var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
   .cell.has-next { margin-bottom: 0; }
   .cell.has-next .box { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-color: transparent; }
   .cell.has-next.cell:focus-within .box, .cell.joined:focus-within .box { position: relative; z-index: 1; }
-  button.join.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
-  .file-tag { font: 11px var(--mono); color: var(--muted); }
-  #people { font-size: 12px; color: var(--muted); cursor: pointer; margin-right: 6px; white-space: pre; }
-  #people:hover { color: var(--ink); }
-  .editing { font-size: 12px; color: #b35900; }
-  .out .install { display: inline-block; margin: 8px 6px 0 0; font-family: system-ui, sans-serif; color: var(--ink); }
+  button.join.on { background: var(--accent-soft); color: var(--accent); }
+  .file-tag { font: 11px var(--mono); color: var(--muted); margin: 0 4px; }
+  #people { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; margin-right: 4px; padding: 4px 8px; border-radius: 8px; }
+  #people:hover { color: var(--ink); background: rgba(0,0,0,.05); }
+  #people .ic { width: 14px; height: 14px; }
+  .editing { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--warn); }
+  .editing .ic { width: 13px; height: 13px; }
+  .out .install { margin: 8px 6px 0 0; font-family: system-ui, sans-serif; color: var(--ink); }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
+
+  /* library manager */
+  dialog { border: 0; padding: 0; border-radius: 14px; width: min(620px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(16,24,40,.25); color: var(--ink); }
+  dialog::backdrop { background: rgba(23,24,28,.35); backdrop-filter: blur(2px); }
+  .dlg-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; }
+  .dlg-head h2 { font-size: 16px; margin: 0; flex: 1; }
+  .dlg-head .badge { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+  .dlg-body { padding: 0 18px 18px; max-height: min(70vh, 640px); overflow: auto; }
+  .lib-add { display: flex; gap: 8px; }
+  .field { flex: 1; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; background: #fff; }
+  .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field .ic { color: var(--muted); }
+  .field input { flex: 1; border: 0; outline: 0; padding: 8px 0; font: 13px var(--mono); background: transparent; min-width: 0; }
+  .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; align-items: center; font-size: 12px; color: var(--muted); }
+  .suggest button { font: 12px var(--mono); padding: 2px 9px; border-radius: 999px; box-shadow: none; color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  .log { margin: 10px 0 0; padding: 10px 12px; border-radius: 9px; background: #f3f4f6; font: 12px/1.5 var(--mono); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  .log.err { background: var(--err-bg); color: var(--err); }
+  .section { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+  .lib-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .lib { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border-top: 1px solid var(--line); }
+  .lib:first-child { border-top: 0; }
+  .lib .ic.pkg { color: var(--accent); }
+  .lib .name { flex: 1; min-width: 0; font: 13px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lib .ver { font: 12px var(--mono); color: var(--muted); background: #f1f2f4; padding: 1px 7px; border-radius: 999px; }
+  .empty { padding: 18px; text-align: center; color: var(--muted); font-size: 13px; }
+  details.deps summary { cursor: pointer; font-size: 12px; color: var(--muted); margin: 14px 0 8px; }
+  details.deps .lib { padding: 6px 12px; }
+  details.deps .name { font-size: 12px; color: var(--muted); }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
 <header>
   <div class="bar">
-    <h1><span>Go</span> Notebook</h1>
+    <h1 class="brand"><span class="logo">Go</span>Notebook</h1>
     <div class="status" id="status">loading…</div>
     <span id="people" title="Click to change your name"></span>
-    <button id="download" title="Download this notebook as a .gonb file to share">⬇ Download</button>
-    <button id="open" title="Open a .gonb notebook file (or a .go file). You can also drag a file onto the page">⬆ Open</button>
+    <button id="download" class="ghost" data-icon="download" title="Download this notebook as a .gonb file to share">Download</button>
+    <button id="open" class="ghost" data-icon="upload" title="Open a .gonb notebook file (or a .go file). You can also drag a file onto the page">Open</button>
     <input type="file" id="fileIn" accept=".gonb,.json,.go" hidden>
-    <button id="addLib" title="Download a Go library (go get) so cells can import it">📦 Add library</button>
-    <button id="runAll" class="primary">▶ Run all</button>
-    <button id="restart" title="Stop the program and reset all variables">↻ Restart</button>
+    <button id="addLib" class="ghost" data-icon="package" title="Install and view Go libraries">Libraries</button>
+    <span class="sep"></span>
+    <button id="restart" data-icon="restart" title="Stop the program and reset all variables">Restart</button>
+    <button id="runAll" class="primary" data-icon="playAll">Run all</button>
   </div>
 </header>
 <main>
@@ -96,13 +146,76 @@
     Use <code>var</code> (not <code>:=</code>) for values other cells should see. Changing code resets them.
   </p>
   <div id="cells"></div>
-  <button class="add" id="add">+ Code cell</button>
-  <button id="addJoined" title="A block in the same file as the cell above, so it shares its imports">+ Joined block</button>
+  <div class="adds">
+    <button id="add" data-icon="plus">Code cell</button>
+    <button id="addJoined" class="ghost" data-icon="link" title="A block in the same file as the cell above, so it shares its imports">Joined block</button>
+  </div>
 </main>
+
+<dialog id="libDlg">
+  <div class="dlg-head">
+    <span class="badge" data-icon="package"></span>
+    <h2>Libraries</h2>
+    <button class="ghost icon" id="libClose" data-icon="x" title="Close"></button>
+  </div>
+  <div class="dlg-body">
+    <form class="lib-add" id="libForm">
+      <label class="field"><span data-icon="search"></span><input id="libInput" placeholder="package path, e.g. gonum.org/v1/gonum/mat" autocomplete="off" spellcheck="false"></label>
+      <button class="primary" id="libInstall" data-icon="download">Install</button>
+    </form>
+    <div class="suggest">Popular:
+      <button type="button" data-pkg="gonum.org/v1/gonum/mat">gonum/mat</button>
+      <button type="button" data-pkg="gonum.org/v1/gonum/stat">gonum/stat</button>
+      <button type="button" data-pkg="gonum.org/v1/plot">gonum/plot</button>
+      <button type="button" data-pkg="github.com/fatih/color">fatih/color</button>
+      <button type="button" data-pkg="github.com/google/uuid">google/uuid</button>
+    </div>
+    <pre class="log" id="libLog" hidden></pre>
+    <div class="section">Installed <span id="libCount"></span></div>
+    <div class="lib-list" id="libList"><div class="empty">Loading…</div></div>
+    <details class="deps" id="depBox" hidden><summary id="depSum"></summary><div class="lib-list" id="depList"></div></details>
+  </div>
+</dialog>
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const cellsEl = $('#cells'), statusEl = $('#status'), peopleEl = $('#people');
+
+// ---- icons (simple line icons, 24x24) ----
+const ICONS = {
+  play:     ['fill', '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>'],
+  playAll:  ['fill', '<path d="M3 5.2v13.6a.8.8 0 0 0 1.2.7L13 12.7a.8.8 0 0 0 0-1.4L4.2 4.5a.8.8 0 0 0-1.2.7z"/><path d="M12 5.2v13.6a.8.8 0 0 0 1.2.7L22 12.7a.8.8 0 0 0 0-1.4l-8.8-6.8a.8.8 0 0 0-1.2.7z"/>'],
+  restart:  ['', '<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/>'],
+  download: ['', '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>'],
+  upload:   ['', '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>'],
+  package:  ['', '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/><path d="m7.5 5.5 9 5"/>'],
+  link:     ['', '<path d="M9 15 15 9"/><path d="M11 6.5 12.5 5a4.6 4.6 0 0 1 6.5 6.5L17.5 13"/><path d="M13 17.5 11.5 19A4.6 4.6 0 0 1 5 12.5L6.5 11"/>'],
+  up:       ['', '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'],
+  down:     ['', '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>'],
+  trash:    ['', '<path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M5.5 6l1 13.5A1.5 1.5 0 0 0 8 21h8a1.5 1.5 0 0 0 1.5-1.5l1-13.5"/>'],
+  x:        ['', '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'],
+  plus:     ['', '<path d="M12 5v14"/><path d="M5 12h14"/>'],
+  user:     ['', '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'],
+  users:    ['', '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20.5a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M21.5 20.5a6.5 6.5 0 0 0-3.7-5.9"/>'],
+  pencil:   ['', '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'],
+  warn:     ['', '<path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'],
+  check:    ['', '<path d="m5 12.5 4.5 4.5L19 7.5"/>'],
+  search:   ['', '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'],
+  copy:     ['', '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'],
+  loader:   ['', '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>'],
+};
+const icon = (name, cls = '') => {
+  const [kind, body] = ICONS[name];
+  return `<svg class="ic ${kind} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+};
+// <button data-icon="play">Run</button>  ->  icon + text
+function hydrateIcons(root = document) {
+  root.querySelectorAll('[data-icon]').forEach(el => {
+    el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
+    el.removeAttribute('data-icon');
+  });
+}
+hydrateIcons();
 let cells = [], funcs = {}, outputs = {}, busy = false, lastVersion = -1, focusId = null, es = null;
 const pending = new Map();  // cell id -> timer: edits typed here, not sent yet
 const protect = new Map();  // cell id -> ignore server code older than this version
@@ -163,19 +276,20 @@ function makeCell(c) {
     <div class="box">
       <div class="editor"><pre class="hl" aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>
       <div class="tools">
-        <button class="run primary" title="Run (Shift+Enter)">▶ Run</button>
+        <button class="run primary" data-icon="play" title="Run (Shift+Enter)">Run</button>
         <span class="fns"></span>
         <span class="spacer"></span>
         <span class="editing"></span>
         <span class="file-tag"></span>
-        <button class="icon join" title="Join: put this block in the same file as the cell above (shares imports)">⛓ join</button>
-        <button class="icon up" title="Move up">↑</button>
-        <button class="icon down" title="Move down">↓</button>
-        <button class="icon del" title="Delete cell">✕</button>
+        <button class="ghost join" title="Join: put this block in the same file as the cell above (shares imports)"></button>
+        <button class="ghost icon up" data-icon="up" title="Move up"></button>
+        <button class="ghost icon down" data-icon="down" title="Move down"></button>
+        <button class="ghost icon del danger" data-icon="trash" title="Delete cell"></button>
       </div>
       <pre class="out" hidden></pre>
     </div>`;
   c.el = el;
+  hydrateIcons(el);
   const ta = $('textarea', el);
   setCode(c, c.code);
   ta.addEventListener('input', () => {
@@ -285,7 +399,8 @@ function render() {
     const jb = $('.join', c.el);
     jb.hidden = i === 0;
     jb.classList.toggle('on', joined);
-    jb.textContent = joined ? '⛓ joined' : '⛓ join';
+    const label = joined ? 'joined' : 'join';
+    if (jb.dataset.label !== label) { jb.dataset.label = label; jb.innerHTML = icon('link') + label; }
     $('.file-tag', c.el).textContent = (joined || nextJoined) ? `file ${file}` : '';
     autosize($('textarea', c.el));
   });
@@ -324,26 +439,28 @@ function showOut(c, o) {
   out.replaceChildren();
   out.classList.toggle('err', !!o.err);
   if (o.text) out.append(document.createTextNode(o.text.replace(/\s+$/, '')));
-  for (const n of o.notes || []) {
-    const s = document.createElement('span');
-    s.className = 'note';
-    s.textContent = n;
-    out.append(s);
-  }
-  if (o.by && o.by !== myName) {
-    const s = document.createElement('span');
-    s.className = 'note';
-    s.textContent = `run by ${o.by}`;
-    out.append(s);
-  }
+  for (const n of o.notes || []) out.append(noteEl(n));
+  if (o.by && o.by !== myName) out.append(noteEl(`run by ${o.by}`, 'user'));
   for (const pkg of o.missing || []) {
     const b = document.createElement('button');
     b.className = 'install';
-    b.textContent = `📦 Install ${pkg}`;
+    b.innerHTML = icon('package') + 'Install ' + esc(pkg);
     b.onclick = () => install(pkg, c);
     out.append(b);
   }
   out.hidden = !out.childNodes.length;
+}
+
+// A note under the output. The server marks some with a symbol; show an icon instead.
+function noteEl(text, iconName = '') {
+  const marks = { '↻': 'restart', '⚠': 'warn', '✓': 'check' };
+  const first = text.charAt(0);
+  if (marks[first]) { iconName = marks[first]; text = text.slice(1).trim(); }
+  const s = document.createElement('span');
+  s.className = 'note' + (iconName === 'warn' ? ' warn' : '');
+  s.innerHTML = (iconName ? icon(iconName) : '') + '<span></span>';
+  s.lastChild.textContent = text;
+  return s;
 }
 
 async function run(c, fn = '') {
@@ -388,9 +505,10 @@ function addCell(join) {
 $('#add').onclick = () => addCell(false);
 $('#addJoined').onclick = () => addCell(true);
 
-// Download a library with "go get"; if it came from a cell's error, re-run that cell.
+// Download a library with "go get". From a cell's error: re-run that cell.
+// From the library window: show the result there.
 async function install(pkg, cell) {
-  if (busy) return;
+  if (busy) return false;
   setBusy(true);
   setStatus(`downloading ${pkg}… (can take a minute)`);
   let res;
@@ -400,21 +518,103 @@ async function install(pkg, cell) {
     res = { ok: false, output: 'Could not reach the server.\n' + e };
   }
   setBusy(false);
+  setStatus(res.ok ? `installed ${pkg}` : 'install failed', !res.ok);
+  if (cell) {
+    if (res.ok) return run(cell);
+    showOut(cell, { text: res.output, notes: ['go get failed'], err: true });
+  }
+  return res;
+}
+
+// ---- library window ----
+const libDlg = $('#libDlg'), libInput = $('#libInput'), libLog = $('#libLog');
+
+function showLog(text, isErr) {
+  libLog.hidden = !text;
+  libLog.textContent = text || '';
+  libLog.classList.toggle('err', !!isErr);
+}
+
+function libRow(l, removable) {
+  const row = document.createElement('div');
+  row.className = 'lib';
+  row.innerHTML = icon('package', 'pkg') + '<span class="name"></span><span class="ver"></span>';
+  $('.name', row).textContent = l.path;
+  $('.name', row).title = l.path;
+  $('.ver', row).textContent = l.version;
+  if (removable) {
+    const copy = document.createElement('button');
+    copy.className = 'ghost icon';
+    copy.title = `Copy  import "${l.path}"`;
+    copy.innerHTML = icon('copy');
+    copy.onclick = async () => {
+      await navigator.clipboard?.writeText(`import "${l.path}"`).catch(() => {});
+      copy.innerHTML = icon('check');
+      setTimeout(() => { copy.innerHTML = icon('copy'); }, 1200);
+    };
+    const del = document.createElement('button');
+    del.className = 'ghost icon danger';
+    del.title = 'Remove ' + l.path;
+    del.innerHTML = icon('trash');
+    del.onclick = () => removeLib(l.path, del);
+    row.append(copy, del);
+  }
+  return row;
+}
+
+async function loadLibs() {
+  let d;
+  try {
+    d = await fetch('/api/libs').then(r => r.json());
+  } catch {
+    $('#libList').innerHTML = '<div class="empty">Could not reach the server.</div>';
+    return;
+  }
+  $('#libCount').textContent = d.libs.length ? `(${d.libs.length})` : '';
+  const list = $('#libList');
+  list.replaceChildren(...d.libs.map(l => libRow(l, true)));
+  if (!d.libs.length) list.innerHTML = '<div class="empty">No libraries yet. Install one above, then <code>import</code> it in a cell.</div>';
+  $('#depBox').hidden = !d.deps.length;
+  $('#depSum').textContent = `${d.deps.length} more downloaded as dependencies`;
+  $('#depList').replaceChildren(...d.deps.map(l => libRow(l, false)));
+}
+
+async function installFromDialog(pkg) {
+  pkg = pkg.trim();
+  if (!pkg) { libInput.focus(); return; }
+  const btn = $('#libInstall');
+  btn.disabled = true;
+  btn.innerHTML = icon('loader', 'spin') + 'Installing…';
+  showLog(`go get ${pkg}\n(downloading, this can take a minute)`);
+  const res = await install(pkg);
+  btn.disabled = false;
+  btn.innerHTML = icon('download') + 'Install';
+  if (!res) return;
   if (res.ok) {
-    setStatus(`installed ${pkg}`);
-    if (cell) return run(cell);
-    alert(`Installed ${pkg}\n\n${res.output}\nNow use it in a cell with:  import "${pkg.split('@')[0]}"`);
+    showLog(`${res.output.trim()}\n\nUse it in a cell with:  import "${pkg.split('@')[0]}"`);
+    libInput.value = '';
+    loadLibs();
   } else {
-    setStatus('install failed', true);
-    if (cell) showOut(cell, { text: res.output, notes: ['go get failed'], err: true });
-    else alert(`go get ${pkg} failed:\n\n${res.output}`);
+    showLog(res.output, true);
   }
 }
 
-$('#addLib').onclick = () => {
-  const pkg = prompt('Go package to download (go get), for example:\n\ngonum.org/v1/gonum/mat\ngithub.com/fatih/color', '');
-  if (pkg && pkg.trim()) install(pkg.trim());
-};
+async function removeLib(path, btn) {
+  if (!confirm(`Remove ${path}?\n\nCells that import it will stop compiling.`)) return;
+  btn.disabled = true;
+  btn.innerHTML = icon('loader', 'spin');
+  let res;
+  try { res = await api('/api/libs/remove', { path, name: myName }); }
+  catch (e) { res = { ok: false, output: String(e) }; }
+  showLog(res.ok ? `Removed ${path}` : res.output, !res.ok);
+  loadLibs();
+}
+
+$('#addLib').onclick = () => { showLog(''); libDlg.showModal(); loadLibs(); libInput.focus(); };
+$('#libClose').onclick = () => libDlg.close();
+libDlg.addEventListener('click', e => { if (e.target === libDlg) libDlg.close(); }); // click outside closes
+$('#libForm').onsubmit = e => { e.preventDefault(); installFromDialog(libInput.value); };
+document.querySelectorAll('.suggest [data-pkg]').forEach(b => { b.onclick = () => { libInput.value = b.dataset.pkg; installFromDialog(b.dataset.pkg); }; });
 
 $('#runAll').onclick = async () => {
   for (const c of [...cells]) if (!(await run(c))) break;
@@ -464,7 +664,8 @@ async function openFile(file) {
 // ---- live connection: everyone sees the same notebook ----
 function renderPeople(names) {
   const others = names.length - 1;
-  peopleEl.textContent = `👤 ${myName}` + (others > 0 ? `  ·  👥 ${others} other${others > 1 ? 's' : ''} here` : '');
+  peopleEl.innerHTML = icon('user') + `<span>${esc(myName)}</span>` +
+    (others > 0 ? `<span>·</span>${icon('users')}<span>${others} other${others > 1 ? 's' : ''} here</span>` : '');
   peopleEl.title = 'Here now: ' + names.join(', ') + '\nClick to change your name';
 }
 peopleEl.onclick = () => {
@@ -504,11 +705,12 @@ function connect() {
     const d = JSON.parse(e.data), c = find(d.id);
     if (!c || d.by === ME) return;
     const tag = $('.editing', c.el);
-    tag.textContent = `✎ ${d.name}`;
+    tag.innerHTML = icon('pencil') + esc(d.name);
     clearTimeout(editTimers.get(d.id));
     editTimers.set(d.id, setTimeout(() => { tag.textContent = ''; }, 3000));
   });
   es.addEventListener('notice', e => setStatus(JSON.parse(e.data)));
+  es.addEventListener('libs', () => { if (libDlg.open) loadLibs(); }); // someone installed or removed one
   es.onerror = () => setStatus('reconnecting…', true); // the browser retries by itself
 }
 connect();

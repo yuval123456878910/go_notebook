@@ -508,6 +508,8 @@ func main() {
 	mux.HandleFunc("/api/op", nb.handleOp)
 	mux.HandleFunc("/api/download", nb.handleDownload)
 	mux.HandleFunc("/api/import", nb.handleImport)
+	mux.HandleFunc("/api/libs", nb.handleLibs)
+	mux.HandleFunc("/api/libs/remove", nb.handleLibRemove)
 
 	mux.HandleFunc("/api/run", func(w http.ResponseWriter, r *http.Request) {
 		var req runReq
@@ -556,6 +558,7 @@ func main() {
 		}
 		if err == nil {
 			hub.send("notice", cleanName(req.Name)+" installed "+pkg)
+			hub.send("libs", true)
 		}
 		writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 	})
