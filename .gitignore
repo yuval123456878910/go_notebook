@@ -1,0 +1,7 @@
+# build output
+*.exe
+gen
+runner
+
+# the notebook's scratch folder (generated cell files, binaries, saved notebook)
+web/work/
